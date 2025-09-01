@@ -1,25 +1,25 @@
-import difflogic_cuda
+import difflogic_hip
 import torch
 import numpy as np
 
 
 class PackBitsTensor:
-    def __init__(self, t: torch.BoolTensor, bit_count=32, device='cuda'):
+    def __init__(self, t: torch.BoolTensor, bit_count=32, device='hip'):
 
         assert len(t.shape) == 2, t.shape
 
         self.bit_count = bit_count
         self.device = device
 
-        if device == 'cuda':
+        if device == 'hip':
             t = t.to(device).T.contiguous()
-            self.t, self.pad_len = difflogic_cuda.tensor_packbits_cuda(t, self.bit_count)
+            self.t, self.pad_len = difflogic_hip.tensor_packbits_hip(t, self.bit_count)
         else:
             raise NotImplementedError(device)
 
     def group_sum(self, k):
-        assert self.device == 'cuda', self.device
-        return difflogic_cuda.groupbitsum(self.t, self.pad_len, k)
+        assert self.device == 'hip', self.device
+        return difflogic_hip.groupbitsum(self.t, self.pad_len, k)
 
     def flatten(self, start_dim=0, end_dim=-1, **kwargs):
         """

@@ -1,5 +1,8 @@
 import torch
-import difflogic_cuda
+import sys
+import os
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import difflogic_hip
 import numpy as np
 from .functional import bin_op_s, get_unique_connections, GradFactor
 from .packbitstensor import PackBitsTensor
@@ -16,7 +19,7 @@ class LogicLayer(torch.nn.Module):
             self,
             in_dim: int,
             out_dim: int,
-            device: str = 'cuda',
+            device: str = 'hip',
             grad_factor: float = 1.,
             implementation: str = None,
             connections: str = 'random',
@@ -43,17 +46,17 @@ class LogicLayer(torch.nn.Module):
         2. To provide a CPU implementation of differentiable logic gate networks 
         """
         self.implementation = implementation
-        if self.implementation is None and device == 'cuda':
-            self.implementation = 'cuda'
+        if self.implementation is None and device == 'hip':
+            self.implementation = 'hip'
         elif self.implementation is None and device == 'cpu':
             self.implementation = 'python'
-        assert self.implementation in ['cuda', 'python'], self.implementation
+        assert self.implementation in ['hip', 'python'], self.implementation
 
         self.connections = connections
         assert self.connections in ['random', 'unique'], self.connections
         self.indices = self.get_connections(self.connections, device)
 
-        if self.implementation == 'cuda':
+        if self.implementation == 'hip':
             """
             Defining additional indices for improving the efficiency of the backward of the CUDA implementation.
             """
@@ -74,7 +77,7 @@ class LogicLayer(torch.nn.Module):
     def forward(self, x):
         if isinstance(x, PackBitsTensor):
             assert not self.training, 'PackBitsTensor is not supported for the differentiable training mode.'
-            assert self.device == 'cuda', 'PackBitsTensor is only supported for CUDA, not for {}. ' \
+            assert self.device == 'hip', 'PackBitsTensor is only supported for HIP, not for {}. ' \
                                           'If you want fast inference on CPU, please use CompiledDiffLogicModel.' \
                                           ''.format(self.device)
 
@@ -82,10 +85,10 @@ class LogicLayer(torch.nn.Module):
             if self.grad_factor != 1.:
                 x = GradFactor.apply(x, self.grad_factor)
 
-        if self.implementation == 'cuda':
+        if self.implementation == 'hip':
             if isinstance(x, PackBitsTensor):
-                return self.forward_cuda_eval(x)
-            return self.forward_cuda(x)
+                return self.forward_hip_eval(x)
+            return self.forward_hip(x)
         elif self.implementation == 'python':
             return self.forward_python(x)
         else:
@@ -107,7 +110,7 @@ class LogicLayer(torch.nn.Module):
             x = bin_op_s(a, b, weights)
         return x
 
-    def forward_cuda(self, x):
+    def forward_hip(self, x):
         if self.training:
             assert x.device.type == 'cuda', x.device
         assert x.ndim == 2, x.ndim
@@ -121,17 +124,17 @@ class LogicLayer(torch.nn.Module):
 
         if self.training:
             w = torch.nn.functional.softmax(self.weights, dim=-1).to(x.dtype)
-            return LogicLayerCudaFunction.apply(
+            return LogicLayerHipFunction.apply(
                 x, a, b, w, self.given_x_indices_of_y_start, self.given_x_indices_of_y
             ).transpose(0, 1)
         else:
             w = torch.nn.functional.one_hot(self.weights.argmax(-1), 16).to(x.dtype)
             with torch.no_grad():
-                return LogicLayerCudaFunction.apply(
+                return LogicLayerHipFunction.apply(
                     x, a, b, w, self.given_x_indices_of_y_start, self.given_x_indices_of_y
                 ).transpose(0, 1)
 
-    def forward_cuda_eval(self, x: PackBitsTensor):
+    def forward_hip_eval(self, x: PackBitsTensor):
         """
         WARNING: this is an in-place operation.
 
@@ -144,7 +147,7 @@ class LogicLayer(torch.nn.Module):
 
         a, b = self.indices
         w = self.weights.argmax(-1).to(torch.uint8)
-        x.t = difflogic_cuda.eval(x.t, a, b, w)
+        x.t = difflogic_hip.eval(x.t, a, b, w)
 
         return x
 
@@ -202,11 +205,11 @@ class GroupSum(torch.nn.Module):
 ########################################################################################################################
 
 
-class LogicLayerCudaFunction(torch.autograd.Function):
+class LogicLayerHipFunction(torch.autograd.Function):
     @staticmethod
     def forward(ctx, x, a, b, w, given_x_indices_of_y_start, given_x_indices_of_y):
         ctx.save_for_backward(x, a, b, w, given_x_indices_of_y_start, given_x_indices_of_y)
-        return difflogic_cuda.forward(x, a, b, w)
+        return difflogic_hip.forward(x, a, b, w)
 
     @staticmethod
     def backward(ctx, grad_y):
@@ -215,9 +218,9 @@ class LogicLayerCudaFunction(torch.autograd.Function):
 
         grad_w = grad_x = None
         if ctx.needs_input_grad[0]:
-            grad_x = difflogic_cuda.backward_x(x, a, b, w, grad_y, given_x_indices_of_y_start, given_x_indices_of_y)
+            grad_x = difflogic_hip.backward_x(x, a, b, w, grad_y, given_x_indices_of_y_start, given_x_indices_of_y)
         if ctx.needs_input_grad[3]:
-            grad_w = difflogic_cuda.backward_w(x, a, b, grad_y)
+            grad_w = difflogic_hip.backward_w(x, a, b, grad_y)
         return grad_x, None, None, grad_w, None, None, None
 
 
