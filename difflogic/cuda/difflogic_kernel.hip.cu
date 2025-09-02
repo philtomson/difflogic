@@ -279,7 +279,7 @@ torch::Tensor logic_layer_hip_forward(
         min(static_cast<int64_t>(65535), ceil_div(out_size, static_cast<int64_t>(threads_per_block.y)))
     );
 
-    AT_DISPATCH_FLOATING_TYPES_AND_HALF(x.scalar_type(), "logic_layer_hip_forward", ([&] { 
+        AT_DISPATCH_FLOATING_TYPES_AND_HALF(x.scalar_type(), "logic_layer_hip_forward", ([&] { 
                            hipLaunchKernelGGL(logic_layer_hip_forward_kernel<scalar_t>, blocks_per_grid, threads_per_block, 0, 0, 
                                x.packed_accessor64<scalar_t, 2, torch::RestrictPtrTraits>(),
                                a.packed_accessor64<int64_t, 1, torch::RestrictPtrTraits>(),
@@ -686,7 +686,7 @@ torch::Tensor groupbitsum(
 
     auto t = torch::zeros({out_size, batch_out_size}, torch::dtype(torch::kInt32).device(b.device()));
 
-    AT_DISPATCH_INTEGRAL_TYPES(b.scalar_type(), "groupbitsum_kernel", ([&] { 
+    AT_DISPATCH_INTEGRAL_TYPES(b.scalar_type(), "groupbitsum_hip_kernel", ([&] { 
                                    hipLaunchKernelGGL(groupbitsum_kernel<scalar_t>, blocks_per_grid, threads_per_block, 0, 0, 
                                         b.packed_accessor32<scalar_t, 2, torch::RestrictPtrTraits>(),
                                         t.packed_accessor32<int, 2, torch::RestrictPtrTraits>()

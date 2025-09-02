@@ -7,10 +7,10 @@ setup(
     ext_modules=[
         CppExtension(
             'difflogic_hip',
-            ['cuda/difflogic.hip.cpp', 'cuda/difflogic_kernel.hip.cu'],
+            ['difflogic/hip/difflogic.hip.cpp', 'difflogic/hip/difflogic_kernel.hip'],
             extra_compile_args={
                 'cxx': ['-O3'],
-                'nvcc': ['-O3', '--offload-arch=gfx1151']
+                'hipcc': ['-O3', '--offload-arch=gfx1151']
             }
         )
     ],
