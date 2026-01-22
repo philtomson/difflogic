@@ -48,6 +48,8 @@ class LogicLayer(torch.nn.Module):
         self.implementation = implementation
         if self.implementation is None and device == 'hip':
             self.implementation = 'hip'
+        elif self.implementation is None and device == 'cuda':
+            self.implementation = 'hip'
         elif self.implementation is None and device == 'cpu':
             self.implementation = 'python'
         assert self.implementation in ['hip', 'python'], self.implementation

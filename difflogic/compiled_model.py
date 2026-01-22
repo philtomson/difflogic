@@ -276,6 +276,14 @@ void apply_logic_gate_net (bool const *inp, {BITS_TO_DTYPE[32]} *out, size_t len
                 if verbose:
                     print('C code created and has {} lines. (temp location {})'.format(len(code.split('\n')), c_file.name))
 
+                if save_lib_path is not None:
+                    src_extension = ".c" if self.device != "cuda" else ".cu"
+                    save_src_path = save_lib_path.replace('.so', src_extension)
+                    with open(save_src_path, 'w') as f:
+                        f.write(code)
+                    if verbose:
+                         print(f'C source code saved to {save_src_path}')
+
                 t_s = time.time()
                 if self.device == 'cpu':
                     compiler_out = subprocess.run(

@@ -1,5 +1,6 @@
 from setuptools import setup
 from torch.utils.cpp_extension import BuildExtension, CUDAExtension
+import torch
 
 with open('README.md', 'r', encoding='utf-8') as fh:
     long_description = fh.read()
@@ -25,10 +26,23 @@ setup(
     ],
     package_dir={'difflogic': 'difflogic'},
     packages=['difflogic'],
-    ext_modules=[CUDAExtension('difflogic_cuda', [
-        'difflogic/cuda/difflogic.cpp',
-        'difflogic/cuda/difflogic_kernel.cu',
-    ], extra_compile_args={'nvcc': ['-lineinfo']})],
+    ext_modules=[
+        CUDAExtension(
+            'difflogic_hip',
+            [
+                'difflogic/hip/difflogic.hip.cpp',
+                'difflogic/hip/difflogic_kernel.hip.cu',
+            ],
+            extra_compile_args={'nvcc': ['-lineinfo']}
+        ) if torch.version.hip else CUDAExtension(
+            'difflogic_cuda',
+            [
+                'difflogic/cuda/difflogic.cpp',
+                'difflogic/cuda/difflogic_kernel.cu',
+            ],
+            extra_compile_args={'nvcc': ['-lineinfo']}
+        )
+    ],
     cmdclass={'build_ext': BuildExtension},
     python_requires='>=3.6',
     install_requires=[

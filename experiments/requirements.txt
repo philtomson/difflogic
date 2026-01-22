@@ -1,5 +1,2 @@
 tqdm
 scikit-learn
-torch
-torchvision
--e ../difflogic
