@@ -233,8 +233,8 @@ if __name__ == '__main__':
     parser.add_argument('--learning-rate', '-lr', type=float, default=0.01, help='learning rate (default: 0.01)')
     parser.add_argument('--training-bit-count', '-c', type=int, default=32, help='training bit count (default: 32)')
 
-    parser.add_argument('--implementation', type=str, default='cuda', choices=['cuda', 'python'],
-                        help='`cuda` is the fast CUDA implementation and `python` is simpler but much slower '
+    parser.add_argument('--implementation', type=str, default='hip', choices=['hip', 'cuda', 'python'],
+                        help='`hip` and `cuda` are fast GPU implementations and `python` is simpler but much slower '
                         'implementation intended for helping with the understanding.')
 
     parser.add_argument('--packbits_eval', action='store_true', help='Use the PackBitsTensor implementation for an '
@@ -280,6 +280,8 @@ if __name__ == '__main__':
     ####################################################################################################################
 
     best_acc = 0
+    os.makedirs('models', exist_ok=True)
+
 
     for i, (x, y) in tqdm(
             enumerate(load_n(train_loader, args.num_iterations)),
@@ -323,12 +325,14 @@ if __name__ == '__main__':
             else:
                 print(r)
 
-            if valid_accuracy_eval_mode > best_acc:
-                best_acc = valid_accuracy_eval_mode
+            acc_to_compare = valid_accuracy_eval_mode if valid_accuracy_eval_mode != -1 else test_accuracy_eval_mode
+            if acc_to_compare > best_acc:
+                best_acc = acc_to_compare
                 if args.experiment_id is not None:
                     results.store_final_results(r)
                 else:
-                    print('IS THE BEST UNTIL NOW.')
+                    print(f'IS THE BEST UNTIL NOW. Saving model to models/{args.dataset}_best.pt ...')
+                    torch.save(model.state_dict(), f'models/{args.dataset}_best.pt')
 
             if args.experiment_id is not None:
                 results.save()

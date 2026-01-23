@@ -377,3 +377,227 @@ void apply_logic_gate_net (bool const *inp, {BITS_TO_DTYPE[32]} *out, size_t len
 
         return out
 
+
+    def get_verilog_gate_code(self, var1, var2, gate_op):
+        operation_name = ALL_OPERATIONS[gate_op]
+
+        if operation_name == "zero":
+            res = "0"
+        elif operation_name == "and":
+            res = f"{var1} & {var2}"
+        elif operation_name == "not_implies":
+            res = f"{var1} & ~{var2}"
+        elif operation_name == "a":
+            res = f"{var1}"
+        elif operation_name == "not_implied_by":
+            res = f"{var2} & ~{var1}"
+        elif operation_name == "b":
+            res = f"{var2}"
+        elif operation_name == "xor":
+            res = f"{var1} ^ {var2}"
+        elif operation_name == "or":
+            res = f"{var1} | {var2}"
+        elif operation_name == "not_or":
+            res = f"~({var1} | {var2})"
+        elif operation_name == "not_xor":
+            res = f"~({var1} ^ {var2})"
+        elif operation_name == "not_b":
+            res = f"~{var2}"
+        elif operation_name == "implied_by":
+            res = f"~{var2} | {var1}"
+        elif operation_name == "not_a":
+            res = f"~{var1}"
+        elif operation_name == "implies":
+            res = f"~{var1} | {var2}"
+        elif operation_name == "not_and":
+            res = f"~({var1} & {var2})"
+        elif operation_name == "one":
+            res = "1"
+        else:
+            assert False, 'Operator {} unknown.'.format(operation_name)
+
+        return res
+
+    def get_verilog_code(self, module_name="logic_net", width=1):
+        """
+        Generates a Verilog module for the logic network.
+
+        Args:
+            module_name (str): Name of the Verilog module.
+            width (int): Parallelism width. 
+                         width=1 (default) means processing 1 sample per clock.
+                         width=64 means processing 64 distinct samples per clock (SIMD).
+        """
+        prefix_sums = [0]
+        cur_count = 0
+        for layer_a, layer_b, layer_op in self.layers[:-1]:
+            cur_count += len(layer_a)
+            prefix_sums.append(cur_count)
+
+        input_range = f"[{self.num_inputs*width - 1}:0]" if self.num_inputs*width > 1 else ""
+        
+        # Calculate output range
+        # Output is determined by GroupSum (num_classes * bits_per_class)
+        # We need to know how many bits are required to represent the max possible sum.
+        # Max sum for a class is the number of neurons feeding into it.
+        num_neurons_last_layer = self.layers[-1][0].shape[0]
+        neurons_per_class = num_neurons_last_layer // self.num_classes
+        bits_per_class = math.ceil(math.log2(neurons_per_class + 1))
+        
+        total_output_bits = self.num_classes * bits_per_class * width
+        output_range = f"[{total_output_bits - 1}:0]" if total_output_bits > 1 else ""
+
+        code = [
+            f"module {module_name} (",
+            f"    input {input_range} inp,",
+            f"    output {output_range} out",
+            ");",
+            ""
+        ]
+
+        # --- Internal Wires ---
+        # We declare wires for every neuron output in the network.
+        # To support 'width', each wire is a bus of [width-1:0]
+        wire_width_decl = f"[{width-1}:0] " if width > 1 else ""
+        
+        for layer_id in range(len(self.layers[:-1])):
+            num_neurons_in_layer = len(self.layers[layer_id][0])
+            start_idx = prefix_sums[layer_id]
+            # Declare wires v{start} to v{start + num - 1}
+            # Implementing as flattened wires or array? Verilog arrays are cleaner but less portable 
+            # to some old tools. Let's use individual wires for maximum compatibility 
+            # or a single flat wire for the whole layer?
+            # Individual wires v_ID is safest.
+            for i in range(num_neurons_in_layer):
+                code.append(f"    wire {wire_width_decl}v{start_idx + i};")
+        code.append("")
+
+        # --- Logic Generation ---
+        for layer_id, (layer_a, layer_b, layer_op) in enumerate(self.layers[:-1]):
+            code.append(f"    // Layer {layer_id}")
+            for var_id, (gate_a, gate_b, gate_op) in enumerate(zip(layer_a, layer_b, layer_op)):
+                abs_var_id = prefix_sums[layer_id] + var_id
+                
+                # Resolve Inputs 'a' and 'b'
+                # If layer 0, inputs come from 'inp'
+                if layer_id == 0:
+                    if width == 1:
+                        a = f"inp[{gate_a}]"
+                        b = f"inp[{gate_b}]"
+                    else:
+                        # For width > 1, we need to handle the slicing:
+                        # inp is flattened [sample0_pix0 ... sample0_pixN, sample1... ]
+                        # Actually standard vectorization usually implies:
+                        # inp[ bit_index*width +: width ]
+                        # But wait, earlier decision was: inp[num_inputs*width - 1 : 0]
+                        # Let's match the C-style packing: element 'd' for batch 'b' 
+                        # In C: inp[b * num_inputs * 64 + ... + d] -> This is complex 
+                        # Let's simplify: 
+                        # We treat 'v' variables as width-bit vectors.
+                        # Input 'inp' should be treated as a collection of 'num_inputs' vectors of size 'width'.
+                        # inp range: [num_inputs*width-1:0]
+                        # input pixel 'k' corresponds to a vector of bits:
+                        # inp[ (k+1)*width-1 : k*width ]
+                        a = f"inp[{gate_a*width + width - 1}:{gate_a*width}]"
+                        b = f"inp[{gate_b*width + width - 1}:{gate_b*width}]"
+                else:
+                    prev_start = prefix_sums[layer_id - 1]
+                    a = f"v{prev_start + gate_a}"
+                    b = f"v{prev_start + gate_b}"
+
+                expr = self.get_verilog_gate_code(a, b, gate_op)
+                code.append(f"    assign v{abs_var_id} = {expr};")
+            code.append("")
+
+        # --- GroupSum (Output Layer) ---
+        code.append(f"    // Output Layer (GroupSum)")
+        last_start = prefix_sums[len(self.layers) - 2]
+        
+        # We need to sum up the bits for each class.
+        # For width=1: standard population count.
+        # For width>1: we need 'width' separate population counts running in parallel.
+        
+        # For simplicity (and to avoid massive code explosion), if width > 1, 
+        # we generate a loop or use generate blocks. 
+        # But to keep it valid Verilog-2001, let's use generate blocks.
+        
+        code.append("    generate")
+        code.append(f"        genvar w_idx;")
+        code.append(f"        for (w_idx = 0; w_idx < {width}; w_idx = w_idx + 1) begin : batch_proc")
+        
+        for c in range(self.num_classes):
+            # Gather all bits contributing to class 'c'
+            # The last layer in self.layers is just index mapping for the flatten/groupsum
+            # LogicLayer preceding GroupSum has 'neurons_per_class' outputs for this class.
+            
+            # Helper function to recursively build adder tree
+            # Returns a Verilog expression string
+            def build_adder_tree(terms):
+                if len(terms) == 1:
+                    return terms[0]
+                if len(terms) == 0:
+                    return "0"
+                mid = len(terms) // 2
+                left = build_adder_tree(terms[:mid])
+                right = build_adder_tree(terms[mid:])
+                return f"({left} + {right})"
+
+            terms = []
+            for n in range(neurons_per_class):
+                # The neuron index in the last logic layer
+                neuron_idx_rel = c * neurons_per_class + n
+                # But wait, the self.layers[-1] (from GroupSum logic in init)
+                # actually stores (layer.indices[0], ...) which is confusing.
+                # In __init__: layers.append((layer.indices[0], ...)) for LogicLayers
+                # GroupSum was skipped in __init__ loop! 
+                # So the LAST entry in self.layers is the LAST LogicLayer.
+                # The neurons are contiguous (thanks to standard LogicLayer structure?).
+                # Actually, standard LogicLayer just outputs 'out_dim' bits. 
+                # GroupSum assumes they are ordered: class0_bit0...class0_bitN, class1_bit0...
+                
+                neuron_idx_abs = last_start + neuron_idx_rel
+                
+                if width == 1:
+                    terms.append(f"v{neuron_idx_abs}")
+                else:
+                    terms.append(f"v{neuron_idx_abs}[w_idx]")
+
+            sum_expr = build_adder_tree(terms)
+            
+            # Assign to output
+            # out layout: [class0_sample0, class0_sample1... | class1_sample0...] 
+            # Or interleaved?
+            # Standard: [ (class N sample W)... (class 0 sample 0) ]
+            # Let's stick to easy indexing: 
+            # out is a flat vector of size (num_classes * bits_per_class * width)
+            # We construct it slice by slice.
+            # Output for class C, batch sample W is at:
+            #   Bit offset = c * (bits_per_class * width) + w_idx * bits_per_class
+            #   Width      = bits_per_class
+            
+            # Wait, simpler layout:
+            # out[ (c * width + w_idx + 1)*bits_per_class - 1 : (c * width + w_idx)*bits_per_class ]
+            
+            if width == 1:
+                code.append(f"            assign out[{(c+1)*bits_per_class - 1}:{c*bits_per_class}] = {sum_expr};")
+            else:
+                base = c * width * bits_per_class
+                offset_start = f"{base} + (w_idx * {bits_per_class})"
+                offset_end   = f"{base} + ((w_idx + 1) * {bits_per_class}) - 1"
+                # Verilog doesn't allow dynamic range selection easily on LHS without +:
+                # assign out[ base + (w_idx+1)*bits - 1 : base + w_idx*bits ] = ...
+                # Using indexed part select: out[ START +: WIDTH ]
+                start_expr = f"({c} * {width} * {bits_per_class}) + (w_idx * {bits_per_class})"
+                code.append(f"            assign out[{start_expr} +: {bits_per_class}] = {sum_expr};")
+
+        code.append("        end")
+        code.append("    endgenerate")
+        
+        code.append("endmodule")
+        return "\n".join(code)
+
+    def save_verilog(self, path, module_name="logic_net", width=1):
+        code = self.get_verilog_code(module_name=module_name, width=width)
+        with open(path, 'w') as f:
+            f.write(code)
+        return code
