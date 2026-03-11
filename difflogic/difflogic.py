@@ -24,6 +24,8 @@ class LogicLayer(torch.nn.Module):
             implementation: str = None,
             connections: str = 'random',
     ):
+        if device == 'hip' and torch.version.hip:
+            device = 'cuda'
         """
         :param in_dim:      input dimensionality of the layer
         :param out_dim:     output dimensionality of the layer
@@ -33,7 +35,7 @@ class LogicLayer(torch.nn.Module):
         :param connections: method for initializing the connectivity of the logic gate net
         """
         super().__init__()
-        self.weights = torch.nn.parameter.Parameter(torch.randn(out_dim, 16, device=device))
+        self.weights = torch.nn.parameter.Parameter(torch.randn(out_dim, 16).to(device))
         self.in_dim = in_dim
         self.out_dim = out_dim
         self.device = device
@@ -46,7 +48,7 @@ class LogicLayer(torch.nn.Module):
         2. To provide a CPU implementation of differentiable logic gate networks 
         """
         self.implementation = implementation
-        if self.implementation is None and device == 'hip':
+        if self.implementation is None and (device == 'hip' or device == 'cuda'):
             self.implementation = 'hip'
         elif self.implementation is None and device == 'cuda':
             self.implementation = 'hip'
@@ -69,9 +71,11 @@ class LogicLayer(torch.nn.Module):
                 given_x_indices_of_y[indices_0_np[y]].append(y)
                 given_x_indices_of_y[indices_1_np[y]].append(y)
             self.given_x_indices_of_y_start = torch.tensor(
-                np.array([0] + [len(g) for g in given_x_indices_of_y]).cumsum(), device=device, dtype=torch.int64)
+                np.array([0] + [len(g) for g in given_x_indices_of_y]).cumsum(), dtype=torch.int64).to(device)
             self.given_x_indices_of_y = torch.tensor(
-                [item for sublist in given_x_indices_of_y for item in sublist], dtype=torch.int64, device=device)
+                np.array([i for g in given_x_indices_of_y for i in g]), dtype=torch.int64).to(device)
+            self.indices_0 = torch.tensor(indices_0_np, dtype=torch.int32).to(device)
+            self.indices_1 = torch.tensor(indices_1_np, dtype=torch.int32).to(device)
 
         self.num_neurons = out_dim
         self.num_weights = out_dim

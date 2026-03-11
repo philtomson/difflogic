@@ -1,6 +1,10 @@
 import codecs
+import gzip
+import hashlib
 import os
 import os.path
+import shutil
+import urllib.request
 import warnings
 from typing import Any, Callable, Dict, Optional, Tuple
 from urllib.error import URLError
@@ -9,8 +13,37 @@ import numpy as np
 import torch
 import torchvision
 from PIL import Image
-from torchvision.datasets.utils import download_and_extract_archive, check_integrity
-from torchvision.datasets.vision import VisionDataset
+
+
+def check_integrity(fpath, md5=None):
+    if not os.path.isfile(fpath):
+        return False
+    if md5 is None:
+        return True
+    with open(fpath, 'rb') as f:
+        file_md5 = hashlib.md5(f.read()).hexdigest()
+    return file_md5 == md5
+
+
+def download_and_extract_archive(url, download_root, filename=None, md5=None):
+    if filename is None:
+        filename = os.path.basename(url)
+    fpath = os.path.join(download_root, filename)
+    # Download
+    print(f"Downloading {url} to {fpath}")
+    urllib.request.urlretrieve(url, fpath)
+    # Extract gz
+    out_path = fpath[:-3] if fpath.endswith('.gz') else fpath
+    if fpath.endswith('.gz'):
+        with gzip.open(fpath, 'rb') as f_in, open(out_path, 'wb') as f_out:
+            shutil.copyfileobj(f_in, f_out)
+
+
+class VisionDataset:
+    def __init__(self, root, transform=None, target_transform=None):
+        self.root = root
+        self.transform = transform
+        self.target_transform = target_transform
 
 
 class MNISTRemoveBorderTransform:

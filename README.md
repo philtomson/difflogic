@@ -172,6 +172,31 @@ python experiments/main.py  -bs 100 -t 100 --dataset cifar-10-31-thresholds -ni 
 python experiments/main.py  -bs 100 -t 100 --dataset cifar-10-31-thresholds -ni 200_000 -ef 1_000 -k 1_024_000 -l 5
 ```
 
+## 🛠 Hardware Generation (Verilog)
+
+You can automatically convert trained PyTorch difflogic networks into flat, combinational Verilog (`.v`) modules for incredibly fast FPGA/ASIC execution.
+
+Once you have trained a model (which saves exactly to `models/mnist_best.pt`), you can use the generation script:
+
+```bash
+python experiments/generate_mnist_verilog.py --model_path models/mnist_best.pt
+```
+*Note: The script will auto-detect the number of layers and neurons from the saved `.pt` state dictionary.*
+
+This generates two files:
+1. `mnist_net_w1.v` - Standard **Low Latency Mode** (width=1, processes 1 image/clock).
+2. `mnist_net_w64.v` - **High Throughput SIMD Mode** (width=64, processes 64 images/clock).
+
+### FPGA Serial Wrapper (I/O Reduction)
+
+Because the raw `mnist_net` exposes all input pixels and output class probabilities as parallel bits (e.g., 784 inputs and 120 outputs), it exceeds the pin counts of most FPGAs. 
+
+To solve this, we provide **`experiments/mnist_serial_wrapper.v`**.
+This sequential wrapper module wraps `mnist_net` and:
+1. Takes only a **28-bit** input (`row_in`), shifting one row of the image per clock cycle.
+2. Contains a combinational ArgMax block that automatically reduces the 120-bit probability output to a **4-bit** final prediction (digit `0-9`).
+3. Slashes the total pin requirements of the module to just **36 pins**, allowing it to easily fit on virtually any FPGA.
+
 ## 📖 Citing
 
 ```bibtex

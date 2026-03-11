@@ -9,9 +9,11 @@ class PackBitsTensor:
         assert len(t.shape) == 2, t.shape
 
         self.bit_count = bit_count
+        if device == 'hip' and torch.version.hip:
+            device = 'cuda'
         self.device = device
 
-        if device == 'hip':
+        if device == 'cuda' or device == 'hip':
             t = t.to(device).T.contiguous()
             self.t, self.pad_len = difflogic_hip.tensor_packbits_hip(t, self.bit_count)
         else:
